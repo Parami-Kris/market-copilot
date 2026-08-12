@@ -1,0 +1,26 @@
+{
+  "feature_columns": [
+    "vol_21d",
+    "vol_63d",
+    "mom_21d",
+    "mom_63d",
+    "beta_126d",
+    "sector_corr_63d",
+    "india_vix",
+    "india_vix_chg_5d"
+  ],
+  "target_column": "target_fwd_vol_21d",
+  "test_cutoff": "2025-07-08",
+  "tier_thresholds": {
+    "low_max": 0.2130356202933848,
+    "medium_max": 0.29347175214738214
+  },
+  "model_metrics": {
+    "rmse": 0.10276054105469176,
+    "mae": 0.0656604844506727
+  },
+  "baseline_metrics": {
+    "rmse": 0.11410761255700184,
+    "mae": 0.07312980842443205
+  }
+}
