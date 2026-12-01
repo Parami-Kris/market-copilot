@@ -3,6 +3,8 @@ from functools import lru_cache
 from langgraph.graph import END, StateGraph
 
 from app.agent.nodes import (
+    chat,
+    document,
     kb_search,
     market_data,
     research,
@@ -23,6 +25,8 @@ def build_graph():
     graph.add_node("risk_model", risk_model)
     graph.add_node("market_data", market_data)
     graph.add_node("research", research)
+    graph.add_node("document", document)
+    graph.add_node("chat", chat)
     graph.add_node("respond", respond)
 
     graph.set_entry_point("router")
@@ -31,13 +35,22 @@ def build_graph():
         lambda state: state["route"],
         {
             "kb": "kb_search",
-            "web": "web_search",
             "risk": "risk_model",
             "market": "market_data",
             "research": "research",
+            "document": "document",
+            "chat": "chat",
         },
     )
-    for node in ("kb_search", "web_search", "risk_model", "market_data", "research"):
+    # web_search is only ever reached as a kb_search escalation, not a
+    # top-level router destination — the router doesn't (and shouldn't) try
+    # to guess "web" directly; kb_search's own retrieval confidence decides.
+    graph.add_conditional_edges(
+        "kb_search",
+        lambda state: "web_search" if not state.get("kb_in_scope") else "respond",
+        {"web_search": "web_search", "respond": "respond"},
+    )
+    for node in ("web_search", "risk_model", "market_data", "research", "document", "chat"):
         graph.add_edge(node, "respond")
     graph.add_edge("respond", END)
 

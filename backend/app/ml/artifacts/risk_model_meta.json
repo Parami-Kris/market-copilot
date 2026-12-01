@@ -10,17 +10,87 @@
     "india_vix_chg_5d"
   ],
   "target_column": "target_fwd_vol_21d",
-  "test_cutoff": "2025-07-08",
+  "embargo_days": 21,
+  "hyperparameters": {
+    "min_samples_leaf": 50,
+    "max_iter": 100,
+    "max_depth": 6,
+    "learning_rate": 0.01,
+    "l2_regularization": 0.0
+  },
+  "tuning": {
+    "validation_start": "2024-06-03",
+    "validation_rmse_best": 0.09096721617925257,
+    "validation_rmse_default": 0.09356315355955477,
+    "n_candidates": 21
+  },
   "tier_thresholds": {
-    "low_max": 0.2130356202933848,
-    "medium_max": 0.29347175214738214
+    "low_max": 0.2138387950176361,
+    "medium_max": 0.2943530647232888
   },
   "model_metrics": {
-    "rmse": 0.10276054105469176,
-    "mae": 0.0656604844506727
+    "rmse": 0.09479016842463747,
+    "mae": 0.06910926518008786
   },
   "baseline_metrics": {
     "rmse": 0.11410761255700184,
     "mae": 0.07312980842443205
+  },
+  "test_cutoff": "2025-07-08",
+  "walk_forward": {
+    "folds": [
+      {
+        "test_year": 2019,
+        "model_rmse": 0.09931589766227153,
+        "baseline_rmse": 0.12242216023358947,
+        "improvement": 0.18874248360941914
+      },
+      {
+        "test_year": 2020,
+        "model_rmse": 0.23559935159890014,
+        "baseline_rmse": 0.2586438461797571,
+        "improvement": 0.08909740139280597
+      },
+      {
+        "test_year": 2021,
+        "model_rmse": 0.09476940733049292,
+        "baseline_rmse": 0.11183914839732521,
+        "improvement": 0.15262760233285655
+      },
+      {
+        "test_year": 2022,
+        "model_rmse": 0.0953847193729081,
+        "baseline_rmse": 0.10091894818678893,
+        "improvement": 0.05483835209655208
+      },
+      {
+        "test_year": 2023,
+        "model_rmse": 0.10670265169018461,
+        "baseline_rmse": 0.11484477141721273,
+        "improvement": 0.07089673849799483
+      },
+      {
+        "test_year": 2024,
+        "model_rmse": 0.09612678121321629,
+        "baseline_rmse": 0.13323328715080898,
+        "improvement": 0.2785077718272553
+      },
+      {
+        "test_year": 2025,
+        "model_rmse": 0.09282019206294648,
+        "baseline_rmse": 0.1120682253656448,
+        "improvement": 0.1717528161073114
+      },
+      {
+        "test_year": 2026,
+        "model_rmse": 0.09659952378824484,
+        "baseline_rmse": 0.1072020330751392,
+        "improvement": 0.09890212883801319
+      }
+    ],
+    "mean_improvement": 0.13817066183777604,
+    "std_improvement": 0.07465064825510376,
+    "folds_beating_baseline": 8,
+    "n_folds": 8
   }
 }

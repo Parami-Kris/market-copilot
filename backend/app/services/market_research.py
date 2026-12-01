@@ -6,7 +6,11 @@ path is proven out end-to-end.
 
 import re
 
+import pandas as pd
 import yfinance as yf
+
+# Results land ~45-60 days after a quarter ends; past ~6 months, a newer one is missing.
+STALE_QUARTER_DAYS = 185
 
 # Common finance abbreviations that look like tickers but aren't ones we can
 # look up — without this, "what's the P/E on TSLA" would treat "PE" as a
@@ -42,12 +46,17 @@ def fetch_fundamentals(ticker: str) -> dict:
     last_quarter_revenue = None
     last_quarter_net_income = None
     quarter_label = None
+    quarter_age_days = None
     if quarterly is not None and not quarterly.empty:
-        quarter_label = str(quarterly.columns[0].date())
+        # Newest column that actually has figures (Yahoo pads with NaN columns).
+        filled = [c for c in quarterly.columns if "Total Revenue" in quarterly.index and pd.notna(quarterly.at["Total Revenue", c])]
+        column = filled[0] if filled else quarterly.columns[0]
+        quarter_label = str(column.date())
+        quarter_age_days = (pd.Timestamp.now() - pd.Timestamp(column)).days
         if "Total Revenue" in quarterly.index:
-            last_quarter_revenue = quarterly.loc["Total Revenue"].iloc[0]
+            last_quarter_revenue = quarterly.at["Total Revenue", column]
         if "Net Income" in quarterly.index:
-            last_quarter_net_income = quarterly.loc["Net Income"].iloc[0]
+            last_quarter_net_income = quarterly.at["Net Income", column]
 
     return {
         "ticker": ticker,
@@ -61,7 +70,31 @@ def fetch_fundamentals(ticker: str) -> dict:
         "profit_margin": info.get("profitMargins"),
         "analyst_recommendation": info.get("recommendationKey"),
         "analyst_target_mean_price": info.get("targetMeanPrice"),
+        # Price, market cap, EPS and target are in the trading currency; the
+        # income statement can be in another (INFY.NS trades in INR but
+        # reports in USD), so revenue/net income carry their own.
+        "currency": info.get("currency"),
+        "financial_currency": info.get("financialCurrency") or info.get("currency"),
         "quarter": quarter_label,
         "quarter_revenue": last_quarter_revenue,
         "quarter_net_income": last_quarter_net_income,
+        # Yahoo's statements lag badly for some companies (HDFC Bank stopped
+        # at Jun 2025): a quarter ending over ~6 months ago isn't "latest
+        # results" any more, and the card and narration have to say so.
+        "quarter_stale": quarter_age_days is not None and quarter_age_days > STALE_QUARTER_DAYS,
     }
+
+
+def search_symbol(name: str, prefer_nse: bool = True) -> str | None:
+    """Resolve a company name to a current yfinance symbol via Yahoo search —
+    the fallback for tickers that have changed since the router learned them."""
+    try:
+        quotes = yf.Search(name, max_results=8).quotes
+    except Exception:
+        return None
+    equities = [q for q in quotes if q.get("quoteType") == "EQUITY" and q.get("symbol")]
+    if prefer_nse:
+        nse = [q for q in equities if q["symbol"].endswith(".NS")]
+        equities = nse or equities
+    return equities[0]["symbol"] if equities else None
+

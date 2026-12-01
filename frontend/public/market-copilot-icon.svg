@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="mc-g" x1="0.1" y1="0.95" x2="0.95" y2="0.05">
+      <stop offset="0" stop-color="#2fd3b9"/>
+      <stop offset="0.55" stop-color="#6f86ff"/>
+      <stop offset="1" stop-color="#9b6bff"/>
+    </linearGradient>
+  </defs>
+  <!-- Speech bubble (voice) holding three rising bars (markets). -->
+  <path fill="url(#mc-g)" d="M32 4C47.5 4 60 15.6 60 30S47.5 56 32 56c-4.1 0-8-.8-11.5-2.3L7 59l3.9-12.2C6.9 42.3 4 36.4 4 30 4 15.6 16.5 4 32 4z"/>
+  <rect x="17" y="31" width="7" height="12" rx="3.5" fill="#fff" opacity="0.75"/>
+  <rect x="28.5" y="24" width="7" height="19" rx="3.5" fill="#fff" opacity="0.88"/>
+  <rect x="40" y="16" width="7" height="27" rx="3.5" fill="#fff"/>
+</svg>

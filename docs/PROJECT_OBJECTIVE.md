@@ -129,8 +129,15 @@ build order (what unblocks what), not about deferring anything past the deadline
 - [x] KB-RAG retrieval node wired for real (see above, pulled forward into Week 1). Still open: a
       proper retrieval eval set (precision/groundedness) rather than the current empirical
       eyeball-the-distances calibration
-- [ ] Web-search fallback wired for real (SerpApi) with a scope-confidence trigger for escalation
-      (the `kb_search` node already flags out-of-scope queries — just needs the handoff wired)
+- [x] Web-search fallback wired for real (SerpApi) — restructured the graph so `web_search` is a
+      conditional escalation from `kb_search` (triggered by the same confidence gate) rather than a
+      top-level router destination, since the router has no way to know a query is web-worthy
+      before checking the KB first. Grounded LLM answer (Claude Haiku) over live search snippets,
+      refuses to answer if the snippets don't actually cover the question (verified: asked for a
+      cat poem, it correctly declined instead of fabricating one from unrelated search results).
+      `route` gets overwritten to `"web"` on escalation so the response accurately reflects what
+      actually answered it. Verified against an RBI monetary policy question (correctly escalated,
+      answered from live results) alongside no regressions on kb/risk/research/market.
 - [x] Risk-model node wired for real (replace `risk_model` stub) — resolves ticker against the
       NIFTY 50 universe, runs the trained model on live features, LLM (Claude Haiku) narrates the
       tier and its drivers (beta, sector correlation, VIX) without giving explicit buy/sell advice.
@@ -143,7 +150,13 @@ build order (what unblocks what), not about deferring anything past the deadline
       by checking `login()` directly) — live success pending a stable whitelisted IP, deferred
       until VM deployment rather than chasing the rotating residential IP further right now.
 - [x] Stock research node wired for real (see above, pulled forward from Week 2 into Week 1)
-- [ ] Router upgraded from keyword heuristic to a real intent classifier
+- [x] Router upgraded from keyword heuristic to a real intent classifier — Claude Haiku 5.5
+      structured output (`route_query`): picks route, resolves company name -> ticker + exchange
+      (works on lowercase speech transcripts), rewrites follow-ups ("and its fundamentals?") into
+      a standalone question using conversation history. Keyword + regex path kept as fallback.
+      New routes: `chat` (greetings / capabilities) and `document` (attachments). KB answerer now
+      signals NOT_IN_KB when excerpts lack the specific fact -> escalates to web (previously it
+      answered "the KB doesn't say").
 
 **Week 3 — Frontend & voice**
 - [x] React frontend scaffolded (Vite + React + TypeScript, `frontend/`) — chat UI (`ChatPage`)
@@ -157,14 +170,31 @@ build order (what unblocks what), not about deferring anything past the deadline
 - [x] "Learn" / docs section (`LearnPage` + `LearnDocPage`) — lists and renders `data/kb/*.md` via
       the new `/kb/docs` and `/kb/docs/{slug}` backend endpoints (path-traversal-guarded), rendered
       with `react-markdown`. Single source of truth with the RAG corpus, no duplicated content.
-- [ ] Risk visualization (chart/gauge for the risk tier) — not yet built, chat responses are
-      currently text-only
-- [ ] Voice layer: STT (Groq Whisper) → agent → TTS (ElevenLabs)
+- [x] Risk visualization — `/chat` returns structured `data` + `sources`; `RiskCard` (tier gauge
+      against the model's own thresholds + drivers + data-age warning) and `FundamentalsCard`.
+      Verified in headless Edge (Playwright), no console errors, mobile width OK.
+- [x] Risk model price data freshness — cache had no expiry, live predictions were on 90-day-old
+      prices (Reliance read Medium; on fresh data it's High). Inference now refreshes prices older
+      than 6h in a background thread (stale-while-revalidate), warmed at startup.
+- [x] Voice layer: STT (Groq `whisper-large-v3-turbo`, market-vocabulary prompt) → agent (voice
+      flag -> speakable answers, no markdown) → TTS (ElevenLabs `eleven_flash_v2_5` when
+      ELEVENLABS_API_KEY is set, browser speechSynthesis fallback otherwise). Frontend: tap-to-talk
+      with silence auto-stop, hands-free conversation loop, barge-in, per-message replay.
+      STT verified on a synthesized WAV (0.9s). ElevenLabs path untested — no key in .env yet.
+- [x] Voice latency: `/chat/stream` (SSE: meta card first, then text deltas) + `SpeechQueue`
+      (speaks sentence by sentence while the answer streams, next sentence prefetched; ElevenLabs
+      via streamed `GET /voice/tts/stream`, browser voice fallback on any TTS error). Voice answers
+      capped at ~60 words (were ~110). Narration runs with thinking off (first token steady ~0.5s).
+      Measured, answer text ready to speak: risk 9.9s -> 2.7-3.1s, KB 5.4s -> 2.6s, research
+      6.2s -> 3.3s (median 2.7s). Remaining floor: router ~1.3s + tool. ElevenLabs path still
+      untested (key not in .env).
 
 **Week 4 — Vision & polish**
-- [ ] Vision: chart screenshot / filing PDF ingestion into the pipeline (reusing Docling
-      experience)
+- [x] Vision: chart screenshot / filing PDF attached in chat -> `document` route, sent to Claude
+      as image / PDF document blocks directly (no Docling step needed). Verified on a generated
+      chart PNG.
 - [ ] End-to-end testing across all routes (KB, web, risk, market), error handling, docs/README
+      — started: `backend/tests/test_api.py` (10 offline tests, stubbed agent/providers)
 - [ ] Hosted deployment (not local-only — needs to be reachable for demoing to recruiters/interviewers).
       Backend host TBD (Google Cloud Always Free e2-micro planned, gives a static IP for the
       Firstock whitelist too); frontend likely Vercel/Netlify free tier

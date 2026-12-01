@@ -13,3 +13,6 @@ pyarrow>=17.0
 anthropic>=0.40
 firstock>=1.1.11
 pyotp>=2.9
+mftool>=3.3
+httpx>=0.27
+python-multipart>=0.0.9

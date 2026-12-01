@@ -24,7 +24,7 @@ SECTOR_CORR_WINDOW = 63
 TARGET_HORIZON = 21
 
 
-def _clean_price_matrix(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
+def clean_price_matrix(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """Wide (date x ticker) close-price matrix for the stock universe only.
 
     Columns are bare tickers (no .NS suffix) so they line up with SECTORS /
@@ -46,58 +46,80 @@ def _clean_price_matrix(raw: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return prices
 
 
-def _sector_corr(returns: pd.DataFrame, benchmark_ret: pd.Series) -> pd.DataFrame:
-    """Rolling correlation of each ticker's returns with its (self-excluded) sector peers.
+def _group_corr(
+    returns: pd.DataFrame, benchmark_ret: pd.Series, groups: dict[str, list[str]], window: int
+) -> pd.DataFrame:
+    """Rolling correlation of each column's returns with its (self-excluded) peer group.
 
-    Sectors with only one member fall back to correlation with the benchmark index,
-    since an excluded-self peer average is undefined for n=1.
+    Groups with only one member fall back to correlation with the benchmark index,
+    since an excluded-self peer average is undefined for n=1. Generic over what the
+    grouping represents -- stock sector, mutual fund category, etc.
     """
     out = pd.DataFrame(index=returns.index, columns=returns.columns, dtype=float)
-    for sector, members in SECTORS.items():
+    for _group_name, members in groups.items():
         members = [m for m in members if m in returns.columns]
         if len(members) < 2:
-            for ticker in members:
-                out[ticker] = returns[ticker].rolling(SECTOR_CORR_WINDOW).corr(benchmark_ret)
+            for member in members:
+                out[member] = returns[member].rolling(window).corr(benchmark_ret)
             continue
-        # sector_sum via a plain .sum(axis=1) skips NaN by default, which
-        # would silently understate the average on dates where a member
-        # hasn't listed yet (e.g. HDFCLIFE/SBILIFE pre-2017) while still
-        # dividing by the full member count — restricting to dates where
-        # every member has data keeps the average (and the constant
-        # denominator below) correct.
+        # peer_sum via a plain .sum(axis=1) skips NaN by default, which would
+        # silently understate the average on dates where a member has no data yet
+        # (e.g. a stock pre-IPO, a fund pre-launch) while still dividing by the
+        # full member count -- restricting to dates where every member has data
+        # keeps the average (and the constant denominator below) correct.
         complete = returns[members].dropna(how="any")
-        sector_sum = complete.sum(axis=1)
-        for ticker in members:
-            peer_avg = (sector_sum - complete[ticker]) / (len(members) - 1)
+        peer_sum = complete.sum(axis=1)
+        for member in members:
+            peer_avg = (peer_sum - complete[member]) / (len(members) - 1)
             peer_avg = peer_avg.reindex(returns.index)
-            out[ticker] = returns[ticker].rolling(SECTOR_CORR_WINDOW).corr(peer_avg)
+            out[member] = returns[member].rolling(window).corr(peer_avg)
     return out
 
 
-def build_feature_table(start: str = "2015-01-01") -> pd.DataFrame:
-    raw = fetch_universe(start=start)
-    prices = _clean_price_matrix(raw)
+def compute_feature_frames(
+    prices: pd.DataFrame,
+    benchmark_ret: pd.Series,
+    groups: dict[str, list[str]],
+    vol_windows: tuple[int, ...] = VOL_WINDOWS,
+    mom_windows: tuple[int, ...] = MOMENTUM_WINDOWS,
+    beta_window: int = BETA_WINDOW,
+    corr_window: int = SECTOR_CORR_WINDOW,
+    target_horizon: int = TARGET_HORIZON,
+) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
+    """Shared feature math (vol, momentum, beta, peer-group correlation, forward-vol
+    target) for any wide (date x id) price/NAV matrix. Used for both the stock risk
+    model and the mutual fund analysis, so the two never drift apart.
+    """
     returns = prices.pct_change()
 
-    benchmark_ret = raw[BENCHMARK]["Close"].pct_change().reindex(returns.index).ffill(limit=2)
-    vix_level = raw[VOL_INDEX]["Close"].reindex(returns.index).ffill(limit=2)
-
     feature_frames: dict[str, pd.DataFrame] = {}
-    for w in VOL_WINDOWS:
+    for w in vol_windows:
         feature_frames[f"vol_{w}d"] = returns.rolling(w).std() * np.sqrt(TRADING_DAYS_PER_YEAR)
-    for w in MOMENTUM_WINDOWS:
+    for w in mom_windows:
         feature_frames[f"mom_{w}d"] = prices.pct_change(w)
 
-    cov = returns.rolling(BETA_WINDOW).cov(benchmark_ret)
-    var_bm = benchmark_ret.rolling(BETA_WINDOW).var()
-    feature_frames[f"beta_{BETA_WINDOW}d"] = cov.div(var_bm, axis=0)
+    cov = returns.rolling(beta_window).cov(benchmark_ret)
+    var_bm = benchmark_ret.rolling(beta_window).var()
+    feature_frames[f"beta_{beta_window}d"] = cov.div(var_bm, axis=0)
 
-    feature_frames[f"sector_corr_{SECTOR_CORR_WINDOW}d"] = _sector_corr(returns, benchmark_ret)
+    feature_frames[f"group_corr_{corr_window}d"] = _group_corr(returns, benchmark_ret, groups, corr_window)
 
-    # Forward realized volatility over the next TARGET_HORIZON trading days -- the label.
+    # Forward realized volatility over the next target_horizon trading days -- the label.
     feature_frames["target_fwd_vol_21d"] = (
-        returns.rolling(TARGET_HORIZON).std().shift(-TARGET_HORIZON) * np.sqrt(TRADING_DAYS_PER_YEAR)
+        returns.rolling(target_horizon).std().shift(-target_horizon) * np.sqrt(TRADING_DAYS_PER_YEAR)
     )
+    return returns, feature_frames
+
+
+def build_feature_table(start: str = "2015-01-01", max_age_hours: float | None = None) -> pd.DataFrame:
+    raw = fetch_universe(start=start, max_age_hours=max_age_hours)
+    prices = clean_price_matrix(raw)
+
+    benchmark_ret = raw[BENCHMARK]["Close"].pct_change().reindex(prices.index).ffill(limit=2)
+    vix_level = raw[VOL_INDEX]["Close"].reindex(prices.index).ffill(limit=2)
+
+    _, feature_frames = compute_feature_frames(prices, benchmark_ret, SECTORS)
+    feature_frames[f"sector_corr_{SECTOR_CORR_WINDOW}d"] = feature_frames.pop(f"group_corr_{SECTOR_CORR_WINDOW}d")
 
     wide = pd.concat(feature_frames, axis=1)
     long = wide.stack(level=1, future_stack=True)

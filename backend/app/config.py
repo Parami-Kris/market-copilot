@@ -44,8 +44,19 @@ class Settings(BaseSettings):
     # App DB
     database_url: str = ""
 
-    # Voice (added later)
+    # Voice: STT always goes through Groq Whisper; TTS uses ElevenLabs when a
+    # key is set, otherwise the frontend falls back to the browser's own
+    # speechSynthesis voice.
     elevenlabs_api_key: str = ""
+    elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL"
+    groq_stt_model: str = "whisper-large-v3-turbo"
+
+    # One model for routing, narration and vision — Haiku keeps voice
+    # round-trips fast enough to feel conversational.
+    llm_model: str = "claude-haiku-5-5"
+
+    # Comma-separated extra frontend origins for CORS once deployed.
+    cors_origins: str = ""
 
 
 @lru_cache

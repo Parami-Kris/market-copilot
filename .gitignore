@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 .venv/
+.venv311/
 venv/
 node_modules/
 data/chroma/
@@ -9,3 +10,4 @@ config.json
 data/historical/
 *.log
 .DS_Store
+.pytest_cache/

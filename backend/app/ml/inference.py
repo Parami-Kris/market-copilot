@@ -4,6 +4,9 @@ the model was actually trained on.
 """
 
 import json
+import logging
+import threading
+import time
 from functools import lru_cache
 
 import joblib
@@ -13,14 +16,16 @@ from ml.universe import all_tickers
 
 from app.ml.train import FEATURE_COLUMNS, META_PATH, MODEL_PATH
 
+log = logging.getLogger(__name__)
+
 
 @lru_cache
-def _load_model():
+def load_model():
     return joblib.load(MODEL_PATH)
 
 
 @lru_cache
-def _load_meta() -> dict:
+def load_meta() -> dict:
     return json.loads(META_PATH.read_text())
 
 
@@ -30,11 +35,42 @@ def resolve_ticker(raw_ticker: str) -> str | None:
     return candidate if candidate in universe else None
 
 
-@lru_cache
+# Rebuilding the full-universe feature table re-downloads ~50 symbols, far
+# too slow to do inside a (voice) request. Stale-while-revalidate: serve the
+# table already built and refresh it in a background thread once it ages out.
+PRICE_MAX_AGE_HOURS = 6
+_table: pd.DataFrame | None = None
+_table_built_at = 0.0
+_refreshing = False
+_table_lock = threading.Lock()
+
+
+def _build_table() -> pd.DataFrame:
+    return build_feature_table(max_age_hours=PRICE_MAX_AGE_HOURS).dropna(subset=FEATURE_COLUMNS)
+
+
+def refresh_features_table() -> None:
+    global _table, _table_built_at, _refreshing
+    try:
+        table = _build_table()
+        with _table_lock:
+            _table, _table_built_at = table, time.time()
+    except Exception:
+        log.exception("feature table refresh failed; keeping the previous table")
+    finally:
+        _refreshing = False
+
+
 def _latest_features_table() -> pd.DataFrame:
-    # Rebuilding the full-universe feature table costs the same as training-
-    # data prep — cached per process so repeated requests don't redo it.
-    return build_feature_table().dropna(subset=FEATURE_COLUMNS)
+    global _refreshing
+    if _table is None:
+        refresh_features_table()
+        if _table is None:
+            raise RuntimeError("risk model features are unavailable right now")
+    elif time.time() - _table_built_at > PRICE_MAX_AGE_HOURS * 3600 and not _refreshing:
+        _refreshing = True
+        threading.Thread(target=refresh_features_table, daemon=True).start()
+    return _table
 
 
 def get_latest_features(ticker: str) -> dict:
@@ -55,8 +91,8 @@ def tier_for(predicted_vol: float, thresholds: dict) -> str:
 
 def predict_risk(ticker: str) -> dict:
     features = get_latest_features(ticker)
-    model = _load_model()
-    meta = _load_meta()
+    model = load_model()
+    meta = load_meta()
 
     row = pd.DataFrame([{col: features[col] for col in meta["feature_columns"]}])
     predicted_vol = float(model.predict(row)[0])
