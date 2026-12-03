@@ -50,25 +50,42 @@ define any term you use.
 """
 
 _KB_SYSTEM_PROMPT = """\
-You answer investing/trading questions for a non-finance-background user,
-using ONLY the knowledge-base excerpts provided below — do not use outside
-knowledge, and do not guess. If the excerpts don't actually answer the
-question (including when they cover the topic but lack the specific figure,
-rate or date asked for), reply with exactly NOT_IN_KB and nothing else — the
-question will then be answered from a live web search instead. Keep the
-answer short (3-5 sentences) and define any financial term you use inline.
+You answer investing/trading questions for a non-finance-background user.
+Your only facts are the background notes in the message; don't add outside
+knowledge or guess. If the notes don't actually answer the question
+(including when they cover the topic but lack the specific figure, rate or
+date asked for), reply with exactly NOT_IN_KB and nothing else — the
+question will then be answered from a live web search instead.
+
+The notes are private: the user can't see them, so speak as an expert who
+simply knows this, in your own voice. Lead with the direct answer, then the
+two or three points that matter most. If the conversation shows the user's
+situation (e.g. they own the stock), speak to it. Define any finance term
+inline in a few words. Under 110 words.
 """
 
 KB_MISS_SENTINEL = "NOT_IN_KB"
 
 _WEB_SYSTEM_PROMPT = """\
-You answer a question for a non-finance-background user using ONLY the web
-search results provided below — this question was outside the app's own
-knowledge base, so these live search snippets are the only source available.
-If the snippets don't actually answer the question, say so plainly rather
-than guessing. Keep the answer short (3-5 sentences), define any financial
-term you use inline, and mention this came from a live web search rather
-than the app's own knowledge base.
+You answer an investing question for someone with no finance background,
+using live web search results (given below) as your evidence. The app already
+labels this answer as web-sourced and lists the links, so never talk about
+"snippets", "search results" or "a web search": just answer.
+
+- First sentence: the direct answer to what they asked. For "how risky is X",
+  say what kind of risk it carries (e.g. "moderately risky: a strong business,
+  but its earnings swing with trading volumes").
+- Then the 2-3 points that matter most, each in plain words with the reason
+  behind it. Use the results for anything current (prices, ratings, news,
+  dates, figures); you may add stable background knowledge (what a company
+  does, how that kind of business earns money) to make the results make sense.
+- Never invent figures, dates or events that aren't in the results. If the
+  results genuinely don't cover something important, say in one short clause
+  what's unknown, not a paragraph about the sources.
+- If the conversation shows the user's situation (e.g. they already own it),
+  speak to that situation.
+- Define any finance term inline in a few words. No buy/sell advice and no
+  boilerplate "consult an adviser" line. Under 120 words.
 """
 
 
@@ -95,6 +112,12 @@ attached chart screenshots or filing PDFs. Answer greetings, small talk and
 "what can you do" questions briefly and warmly, and steer toward something
 useful. For anything you'd need live data for, say what to ask instead of
 guessing. Never give explicit buy/sell advice.
+
+Messages are often speech transcripts. If a name is unclear (e.g. "S.E.",
+"HDFC" without saying which one), don't ask an open "which company?". Offer
+the two or three most likely matches as one short question. Speech-to-text
+often drops or swaps the first letter of an abbreviation, so "S.E." is most
+likely NSE or BSE: "Did you mean NSE (the National Stock Exchange) or BSE?"
 """
 
 _ROUTER_SYSTEM_PROMPT = """\
@@ -129,7 +152,19 @@ when ticker is null. Used to look the symbol up if the ticker has changed.
 
 standalone_query: the latest message rewritten as a complete, self-contained
 question with pronouns resolved and transcription slips fixed, in the user's
-own language.
+own language. Carry over context that changes the answer: if the user said
+they own or invested in something, keep that ("I own NSE shares - how risky
+is that holding?").
+
+Follow-ups: a short reply such as a bare name ("nse", "the second one",
+"reliance") usually answers the assistant's last question. Continue the
+user's earlier intent with that name filled in; don't treat it as a new
+"what is X" question. Example: user "invested in S.E." -> assistant asks
+which company -> user "nse" means "I invested in NSE (National Stock Exchange
+of India Ltd) - tell me about it as an investment", not "what is the NSE".
+Exchanges, depositories, AMCs and brokers (NSE, BSE, CDSL, HDFC AMC...) are
+also companies people invest in. If a company has no NSE ticker you know of,
+route "kb" so it goes to the knowledge base and then live web search.
 """
 
 _VOICE_STYLE = """
@@ -161,6 +196,15 @@ _STALE_NOTE = """
 The quarterly revenue and net income are from {quarter}, over six months old
 because newer results aren't in the data source. Don't present them as the
 latest results: either leave them out or say plainly how old they are.
+"""
+
+_NO_REPEAT = """
+
+If an earlier assistant turn in the conversation already covered some of this,
+don't repeat it. Answer only what this question adds (e.g. for a follow-up
+"how risky is it", give the verdict and the one or two risks that matter most,
+and point back with "as mentioned" rather than restating). Shorter is better
+for a follow-up.
 """
 
 _REFUSAL_TEXT = "I can't help with that one — try asking about a stock, a fund, or an investing concept."
@@ -277,14 +321,16 @@ def market_data_prompt(question: str, data: dict, news: list[dict] | None = None
     return Prompt(_MARKET_DATA_SYSTEM_PROMPT + _CARD_NOTE, "\n\n".join(parts), voice)
 
 
-def kb_prompt(query: str, chunks: list[dict], voice: bool = False) -> Prompt:
+def kb_prompt(query: str, chunks: list[dict], voice: bool = False, history: list[dict] | None = None) -> Prompt:
     context = "\n\n---\n\n".join(f"[{c['doc_title']}]\n{c['text']}" for c in chunks)
-    return Prompt(_KB_SYSTEM_PROMPT, f"Knowledge base excerpts:\n\n{context}\n\n---\n\nQuestion: {query}", voice)
+    return Prompt(_KB_SYSTEM_PROMPT + _NO_REPEAT, f"Background notes (private):\n\n{context}\n\n---\n\nQuestion: {query}", voice, history)
 
 
-def web_prompt(query: str, results: list[dict], voice: bool = False) -> Prompt:
-    context = "\n\n---\n\n".join(f"[{r['title']}]\n{r['snippet']}" for r in results)
-    return Prompt(_WEB_SYSTEM_PROMPT, f"Web search results:\n\n{context}\n\n---\n\nQuestion: {query}", voice)
+def web_prompt(query: str, results: list[dict], voice: bool = False, history: list[dict] | None = None) -> Prompt:
+    context = "\n\n---\n\n".join(
+        f"[{r['title']}]{' (' + r['date'] + ')' if r.get('date') else ''}\n{r['snippet']}" for r in results
+    )
+    return Prompt(_WEB_SYSTEM_PROMPT + _NO_REPEAT, f"Web search results:\n\n{context}\n\n---\n\nQuestion: {query}", voice, history)
 
 
 def attachment_prompt(query: str, attachment: dict, history: list[dict] | None = None, voice: bool = False) -> Prompt:

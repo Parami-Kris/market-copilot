@@ -50,7 +50,15 @@ def build_graph():
         lambda state: "web_search" if not state.get("kb_in_scope") else "respond",
         {"web_search": "web_search", "respond": "respond"},
     )
-    for node in ("web_search", "risk_model", "market_data", "research", "document", "chat"):
+    # A company with no market data (unlisted, like NSE Ltd, or a symbol the
+    # data source lacks) still gets an answer: knowledge base, then web.
+    for node, key in (("research", "research_output"), ("market_data", "market_data")):
+        graph.add_conditional_edges(
+            node,
+            lambda state, key=key: "kb_search" if (state.get(key) or {}).get("error") else "respond",
+            {"kb_search": "kb_search", "respond": "respond"},
+        )
+    for node in ("web_search", "risk_model", "document", "chat"):
         graph.add_edge(node, "respond")
     graph.add_edge("respond", END)
 

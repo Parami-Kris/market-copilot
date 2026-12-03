@@ -7,13 +7,14 @@ from app.config import get_settings
 SEARCH_URL = "https://serpapi.com/search"
 
 
-def search_web(query: str, num_results: int = 5) -> list[dict]:
+def search_web(query: str, num_results: int = 8) -> list[dict]:
     settings = get_settings()
     response = requests.get(
         SEARCH_URL,
         params={
             "q": query,
             "engine": "google",
+            "gl": "in",
             "num": num_results,
             "api_key": settings.serp_api_key,
         },
@@ -23,15 +24,25 @@ def search_web(query: str, num_results: int = 5) -> list[dict]:
     data = response.json()
 
     results = []
-    for item in data.get("organic_results", [])[:num_results]:
+    # Google's own summary boxes, when present, are the densest facts on the page.
+    box = data.get("answer_box") or {}
+    box_text = box.get("snippet") or box.get("answer") or " ".join(box.get("list", [])[:5])
+    if box_text:
+        results.append({"title": box.get("title", "Google answer"), "snippet": box_text, "link": box.get("link", "")})
+    graph = data.get("knowledge_graph") or {}
+    if graph.get("description"):
         results.append(
-            {
-                "title": item.get("title", ""),
-                "snippet": item.get("snippet", ""),
-                "link": item.get("link", ""),
-            }
+            {"title": graph.get("title", "Overview"), "snippet": graph["description"], "link": graph.get("source", {}).get("link", "")}
         )
-    return results
+    for item in data.get("organic_results", [])[:num_results]:
+        snippet = item.get("snippet", "")
+        extra = item.get("rich_snippet", {}).get("top", {}).get("extensions") or []
+        if extra:
+            snippet += " (" + ", ".join(str(e) for e in extra[:4]) + ")"
+        results.append(
+            {"title": item.get("title", ""), "snippet": snippet, "link": item.get("link", ""), "date": item.get("date")}
+        )
+    return [r for r in results if r["snippet"]]
 
 
 def search_news(query: str, num_results: int = 5) -> list[dict]:

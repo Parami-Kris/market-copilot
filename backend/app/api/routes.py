@@ -200,9 +200,13 @@ def _structured(result: dict) -> tuple[dict | None, list[Source]]:
         news = [Source(title=r["title"], url=r["link"]) for r in result.get("web_results", [])[:5]]
         return _jsonable({k: v for k, v in output.items() if k != "explanation"}), news if route == "market" else []
     if route == "kb":
+        # Only guides close to the best match: the rest were retrieved but
+        # didn't inform the answer, and listing them reads as padding.
+        hits = result.get("kb_results", [])
+        best = min((h["distance"] for h in hits), default=0)
         seen, sources = set(), []
-        for hit in result.get("kb_results", []):
-            if hit["source"] not in seen:
+        for hit in hits:
+            if hit["distance"] <= best + 0.15 and len(sources) < 2 and hit["source"] not in seen:
                 seen.add(hit["source"])
                 sources.append(Source(title=hit["doc_title"], slug=Path(hit["source"]).stem))
         return None, sources

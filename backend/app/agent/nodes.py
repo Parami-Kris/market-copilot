@@ -97,10 +97,20 @@ def router(state: AgentState) -> AgentState:
 
     try:
         decision = route_query(query, state.get("history"), focus)
+        route = decision.route
+        ticker = decision.ticker.upper() if decision.ticker else None
+        # Stock routes need a ticker, and the risk model only covers the
+        # NIFTY 50. "How risky is NSE (the company)?" or "is it risky?" about
+        # an unlisted name goes to the knowledge base / web search instead of
+        # dead-ending in "which stock?".
+        if route in ("risk", "market", "research") and not ticker:
+            route = "kb"
+        elif route == "risk" and not resolve_ticker(ticker):
+            route = "kb"
         return {
             **state,
-            "route": decision.route,
-            "ticker": decision.ticker.upper() if decision.ticker else None,
+            "route": route,
+            "ticker": ticker,
             "exchange": decision.exchange,
             "company": decision.company,
             "standalone_query": decision.standalone_query or query,
@@ -130,12 +140,15 @@ def _narrate(state: AgentState, prompt: Prompt) -> tuple[str, dict]:
 
 
 def kb_search(state: AgentState) -> AgentState:
+    # Also reached as a fallback from research/market_data when a company has
+    # no market data, so the answer is a KB (or web) answer from here on.
+    state = {**state, "route": "kb"}
     question = _question(state)
     hits = query_kb(question)
     if not is_in_scope(hits):
         return {**state, "kb_results": hits, "kb_in_scope": False}
 
-    answer, extra = _narrate(state, kb_prompt(question, hits, state.get("voice", False)))
+    answer, extra = _narrate(state, kb_prompt(question, hits, state.get("voice", False), state.get("history")))
     # Retrieval distance only says the topic is nearby; the answerer is the
     # one that knows whether the excerpts actually contain the answer. (When
     # streaming, the endpoint sniffs the sentinel off the stream instead.)
@@ -154,7 +167,7 @@ def web_search(state: AgentState) -> AgentState:
     if not results:
         return {**state, "route": "web", "web_results": []}
 
-    answer, extra = _narrate(state, web_prompt(question, results, state.get("voice", False)))
+    answer, extra = _narrate(state, web_prompt(question, results, state.get("voice", False), state.get("history")))
     return {**state, **extra, "route": "web", "web_results": results, "web_answer": answer}
 
 
