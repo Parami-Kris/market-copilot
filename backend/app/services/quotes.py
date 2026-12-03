@@ -214,6 +214,34 @@ def _bars(rows: list[dict]) -> list[dict]:
     for day in by_day.values():
         if len(day) > 2 and day[-1]["v"] > 0.5 * sum(b["v"] for b in day[:-1]):
             day[-1]["v"] = 0
+    return _adjust_splits(bars)
+
+
+# Splits and bonus issues as price ratios (1:2 split = 2, 2:3 bonus = 1.67, ...).
+SPLIT_FACTORS = (1.5, 5 / 3, 2, 2.5, 3, 4, 5, 10, 20)
+
+
+def _adjust_splits(bars: list[dict]) -> list[dict]:
+    """Firstock history isn't adjusted for splits or bonus issues, so a 1:2
+    split looks like a 50% crash overnight. An overnight gap of 30%+ whose
+    ratio matches a standard split factor (within 6%; the gap is measured to the next open, not the official adjusted price) is treated as one, and
+    everything before it is scaled to post-split terms (prices divided,
+    volume multiplied). Real overnight moves that size in index stocks
+    essentially only happen through corporate actions."""
+    for i in range(len(bars) - 1, 0, -1):
+        before, after = bars[i - 1], bars[i]
+        if _bar_date(before) == _bar_date(after) or not after["o"]:
+            continue
+        ratio = before["c"] / after["o"]
+        if 0.77 < ratio < 1.3:
+            continue
+        factor = next((f for f in SPLIT_FACTORS if abs(ratio / f - 1) < 0.06), None)
+        if factor is None:
+            continue
+        for b in bars[:i]:
+            for k in ("o", "h", "l", "c"):
+                b[k] = round(b[k] / factor, 2)
+            b["v"] = int(b["v"] * factor)
     return bars
 
 
@@ -436,9 +464,19 @@ def _mover(symbol: str, last: float, prev: float, week_ago: float, source: str) 
     }
 
 
-def _week_ago_close(pair: tuple[str, str], session: date) -> float | None:
-    """Close five sessions before `session` (completed daily bars only)."""
-    closes = [b["c"] for b in _daily_bars(pair, 20) if _bar_date(b) < session]
+def _yf_daily_closes() -> dict[str, list[tuple[date, float]]]:
+    """Split-adjusted daily closes for the universe, one batched Yahoo call.
+    Firstock's daily stock bars are mis-dated (Fridays go missing), so they
+    can't anchor a "5 sessions ago" comparison; its index history is fine."""
+    symbols = [f"{t}.NS" for t in STOCK_NAMES]
+    frame = _download(symbols, "1mo", "1d")
+    return {s: [(ts.date(), float(v)) for ts, v in _closes(frame, s).items()] for s in symbols}
+
+
+def _week_ago_close(symbol: str, session: date) -> float | None:
+    """Close five sessions before `session`."""
+    history = cached("yf-daily-closes", 3600, _yf_daily_closes).get(symbol, [])
+    closes = [c for d, c in history if d < session]
     return closes[-5] if len(closes) >= 5 else (closes[0] if closes else None)
 
 
@@ -458,13 +496,10 @@ def _fs_movers() -> list[dict]:
             return None
         traded = int(_num(row.get("lastTradeTime")) or 0)
         session = datetime.fromtimestamp(traded, IST).date() if traded else datetime.now(IST).date()
-        week_ago = _week_ago_close(pairs[symbol], session) or prev
+        week_ago = _week_ago_close(symbol, session) or prev
         return _mover(symbol, last, prev, week_ago, "firstock")
 
-    # Daily history is cached for an hour, so only the first call pays for
-    # the 50 history requests (warm() runs it at startup).
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        return [m for m in pool.map(one, symbols) if m]
+    return [m for m in map(one, symbols) if m]
 
 
 def stock_movers() -> list[dict]:
@@ -500,6 +535,20 @@ def _weekly(bars: list[dict]) -> list[dict]:
     ]
 
 
+def _covers(bars: list[dict], days: int) -> bool:
+    """Whether daily history reaches back (nearly) as far as asked. Firstock
+    sometimes restarts a symbol's history after a corporate action (Tech
+    Mahindra's Nov 2026 split left it with a week of bars); those symbols
+    use Yahoo's adjusted history instead."""
+    if not bars:
+        return False
+    wanted = datetime.now(IST).date() - timedelta(days=days)
+    # ~5 sessions a week less ~4% exchange holidays; Firstock's stock history
+    # can also skip days (RELIANCE: 97 of ~124 sessions over 6 months).
+    expected = days * 5 / 7 * 0.96
+    return (_bar_date(bars[0]) - wanted).days <= 15 and len(bars) >= 0.85 * expected
+
+
 def _fs_chart(yf_symbol: str, range_: str) -> list[dict]:
     pair = _fs_pair(yf_symbol)
     if not pair:
@@ -512,6 +561,8 @@ def _fs_chart(yf_symbol: str, range_: str) -> list[dict]:
     interval, days, keep, weekly = FS_RANGES[range_]
     if interval == "1d":
         bars = _daily_bars(pair, days)
+        if not _covers(bars, days):
+            return _yf_chart(yf_symbol, range_)
         # Today's daily bar only appears after the close; build it from the
         # live session so the chart ends at the current price.
         if session and (not bars or _bar_date(session[-1]) > _bar_date(bars[-1])):
@@ -554,6 +605,8 @@ def _fs_52w(yf_symbol: str, quote: dict) -> dict:
     if not pair or quote.get("source") != "firstock":
         return {}
     bars = _daily_bars(pair, 366)
+    if not _covers(bars, 366):
+        return {}  # the Yahoo profile's 52-week range is used instead
     highs = [b["h"] for b in bars] + [quote["high"] or quote["last"]]
     lows = [b["l"] for b in bars] + [quote["low"] or quote["last"]]
     return {"week52_high": round(max(highs), 2), "week52_low": round(min(lows), 2)}
