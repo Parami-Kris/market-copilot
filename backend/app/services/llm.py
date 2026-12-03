@@ -34,7 +34,7 @@ the model indicates and let the reader draw their own conclusion.
 """
 
 
-_MARKET_DATA_SYSTEM_PROMPT = """You're given a live quote (delayed about a minute) for an Indian market index
+_MARKET_DATA_SYSTEM_PROMPT = """You're given a live quote for an Indian market index
 or stock, for a user with no finance background. Say where it stands, how it
 has moved today versus the previous close (points and percent), and the day's
 range if present; say plainly if the market is closed and these are the last

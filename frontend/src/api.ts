@@ -161,6 +161,7 @@ export interface Quote {
   change_pct: number;
   updated: string;
   series: number[];
+  source?: "firstock" | "yahoo";
 }
 
 export interface Mover {

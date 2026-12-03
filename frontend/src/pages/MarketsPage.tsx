@@ -95,7 +95,7 @@ export default function MarketsPage() {
         <div>
           <h1>Markets</h1>
           <p className="muted">
-            Indian markets at a glance · prices from Yahoo Finance, about a minute behind the exchange
+            Indian markets at a glance · {indices.data?.[0]?.source === "yahoo" ? "Firstock unreachable, showing Yahoo Finance (about a minute behind)" : "live NSE/BSE prices via Firstock"}
             {indices.updatedAt && ` · updated ${ago(indices.updatedAt, now)}`}
           </p>
         </div>

@@ -1,21 +1,34 @@
-"""Live-ish market data for the app's market screens, from Yahoo Finance via
-yfinance (NSE indices and stocks arrive with a delay of roughly a minute).
+"""Market data for the app's market screens and the voice answers.
+
+Primary feed: Firstock (live NSE/BSE quotes and OHLC history), reachable only
+from the whitelisted static IP of the Compute Engine VM. If Firstock can't be
+reached (not configured, IP not whitelisted, outage) every function falls
+back to Yahoo Finance via yfinance, which runs about a minute behind. Every
+payload says which feed it came from (`source`).
+
+Yahoo is still the only source for the slow-moving profile (market cap, P/E,
+dividend yield, sector), which Firstock doesn't provide.
 
 Every function is cached for a few seconds: the frontend polls, and one
 upstream request per cache window serves every open tab.
 """
 
+import logging
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime, time as dtime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, time as dtime
 from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 import yfinance as yf
 
+from app.services import firstock_client as fs
 from ml.universe import TICKER_TO_SECTOR
+
+log = logging.getLogger(__name__)
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -120,6 +133,176 @@ def market_status(now: datetime | None = None) -> dict:
     return {"open": is_open, "now": now.isoformat(timespec="seconds")}
 
 
+
+
+# ── Feed selection ───────────────────────────────────────────────────────────
+
+# App index symbol -> Firstock (exchange, tradingSymbol).
+FS_INDICES: dict[str, tuple[str, str]] = {
+    "^NSEI": ("NSE", "NIFTY"),
+    "^BSESN": ("BSE", "SENSEX"),
+    "^NSEBANK": ("NSE", "BANKNIFTY"),
+    "^INDIAVIX": ("NSE", "INDIAVIX"),
+}
+
+# After a failed Firstock call, use Yahoo for this long before trying again,
+# so an unreachable feed doesn't add a timeout to every poll.
+FIRSTOCK_RETRY_S = 60
+_fs_down_until = 0.0
+
+
+def _fs_pair(yf_symbol: str) -> tuple[str, str] | None:
+    if yf_symbol in FS_INDICES:
+        return FS_INDICES[yf_symbol]
+    if yf_symbol.endswith(".NS"):
+        return ("NSE", fs.to_firstock_symbol(yf_symbol))
+    return None
+
+
+def _firstock_ready() -> bool:
+    return fs.configured() and time.time() >= _fs_down_until
+
+
+def _with_fallback(primary: Callable[[], T], fallback: Callable[[], T], what: str) -> T:
+    global _fs_down_until
+    if _firstock_ready():
+        try:
+            return primary()
+        except Exception as e:  # noqa: BLE001 - any Firstock failure means "use Yahoo"
+            _fs_down_until = time.time() + FIRSTOCK_RETRY_S
+            log.warning("Firstock %s failed (%s); using Yahoo for %ss", what, e, FIRSTOCK_RETRY_S)
+    return fallback()
+
+
+def feed() -> str:
+    return "firstock" if _firstock_ready() else "yahoo"
+
+
+# ── Firstock ─────────────────────────────────────────────────────────────────
+
+
+def _num(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _epoch_ist(d: date) -> int:
+    return int(datetime.combine(d, dtime(0), IST).timestamp())
+
+
+def _bars(rows: list[dict]) -> list[dict]:
+    """Firstock bars -> chart bars, oldest first. The session's closing bar
+    reports the whole day's volume; zero it so it doesn't dwarf the rest."""
+    bars = [
+        {
+            "t": int(r["epochTime"]),
+            "o": round(float(r["open"]), 2),
+            "h": round(float(r["high"]), 2),
+            "l": round(float(r["low"]), 2),
+            "c": round(float(r["close"]), 2),
+            "v": int(r.get("volume") or 0),
+        }
+        for r in rows
+        if r.get("close") is not None
+    ]
+    bars.sort(key=lambda b: b["t"])
+    by_day: dict[date, list[dict]] = {}
+    for b in bars:
+        by_day.setdefault(datetime.fromtimestamp(b["t"], IST).date(), []).append(b)
+    for day in by_day.values():
+        if len(day) > 2 and day[-1]["v"] > 0.5 * sum(b["v"] for b in day[:-1]):
+            day[-1]["v"] = 0
+    return bars
+
+
+def _bar_date(bar: dict) -> date:
+    return datetime.fromtimestamp(bar["t"], IST).date()
+
+
+def _fs_session(pair: tuple[str, str]) -> list[dict]:
+    """1-minute bars of the latest session (today once trading starts, else
+    the last trading day; walks back over weekends and holidays)."""
+    now = datetime.now(IST)
+    day = now.date()
+    if now.time() < dtime(9, 15):
+        day -= timedelta(days=1)
+    for _ in range(10):
+        if day.weekday() < 5:
+            start = datetime.combine(day, dtime(9, 15))
+            end = datetime.combine(day, dtime(15, 30))
+            bars = _bars(fs.time_series(*pair, start, end, "1mi"))
+            if bars:
+                return bars
+        day -= timedelta(days=1)
+    return []
+
+
+def _session_bars(pair: tuple[str, str], ttl: float = 10) -> list[dict]:
+    return cached(("fs-session", pair), ttl, lambda: _fs_session(pair))
+
+
+def _fs_daily(pair: tuple[str, str], days: int) -> list[dict]:
+    end = datetime.now(IST).replace(tzinfo=None)
+    return _bars(fs.time_series(*pair, end - timedelta(days=days), end, "1d"))
+
+
+def _daily_bars(pair: tuple[str, str], days: int) -> list[dict]:
+    # Completed daily bars only change once a day.
+    return cached(("fs-daily", pair, days), 3600, lambda: _fs_daily(pair, days))
+
+
+def _fs_quote_rows(pairs: tuple[tuple[str, str], ...]) -> dict[tuple[str, str], dict]:
+    return cached(("fs-quotes", pairs), 4, lambda: fs.multi_quotes(list(pairs)))
+
+
+def _from_row(yf_symbol: str, row: dict, series: list[dict] | None = None) -> dict:
+    last = _num(row.get("lastTradedPrice")) or 0.0
+    prev = _num(row.get("dayClosePrice")) or last
+    traded = int(_num(row.get("lastTradeTime")) or 0)
+    if not traded and series:
+        traded = series[-1]["t"]
+    updated = datetime.fromtimestamp(traded, IST) if traded else datetime.now(IST)
+    closes = [b["c"] for b in series or []]
+    return {
+        "symbol": yf_symbol,
+        "name": display_name(yf_symbol),
+        "last": round(last, 2),
+        "prev_close": round(prev, 2),
+        "change": round(last - prev, 2),
+        "change_pct": round((last / prev - 1) * 100, 2) if prev else 0.0,
+        "updated": updated.isoformat(),
+        "series": closes[-200:],
+        "open": _num(row.get("dayOpenPrice")),
+        "high": _num(row.get("dayHighPrice")),
+        "low": _num(row.get("dayLowPrice")),
+        "volume": int(_num(row.get("volume")) or 0),
+        "source": "firstock",
+    }
+
+
+def _fs_quotes(symbols: tuple[str, ...]) -> list[dict]:
+    pairs = {s: _fs_pair(s) for s in symbols}
+    known = tuple(p for p in pairs.values() if p)
+    if not known:
+        return _yf_quotes(symbols)
+    rows = _fs_quote_rows(known)
+    if not rows:
+        raise fs.FirstockError("no quotes returned")
+    wanted = [(s, p) for s, p in pairs.items() if p in rows]
+    # Sparklines: today's 1-minute closes, fetched in parallel, 30 s cache.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        series = dict(zip(wanted, pool.map(lambda sp: _session_bars(sp[1], 30), wanted)))
+    out = [_from_row(s, rows[p], series[(s, p)]) for s, p in wanted]
+    # Symbols Firstock doesn't carry (US tickers, odd listings) come from Yahoo.
+    missing = tuple(s for s in symbols if pairs[s] not in rows)
+    return out + (_yf_quotes(missing) if missing else [])
+
+
+# ── Yahoo (fallback, and profile data) ──────────────────────────────────────
+
+
 def _closes(frame: pd.DataFrame, symbol: str) -> pd.Series:
     if isinstance(frame.columns, pd.MultiIndex):
         if ("Close", symbol) not in frame.columns:
@@ -134,7 +317,7 @@ def _download(symbols: list[str], period: str, interval: str) -> pd.DataFrame:
     )
 
 
-def _quotes(symbols: tuple[str, ...]) -> list[dict]:
+def _yf_quotes(symbols: tuple[str, ...]) -> list[dict]:
     daily = _download(list(symbols), "10d", "1d")
     intraday = _download(list(symbols), "1d", "2m")
     out = []
@@ -158,23 +341,13 @@ def _quotes(symbols: tuple[str, ...]) -> list[dict]:
                 "change_pct": round((last / prev_close - 1) * 100, 2),
                 "updated": pd.Timestamp(updated).isoformat(),
                 "series": [round(float(v), 2) for v in bars.tolist()][-200:],
+                "source": "yahoo",
             }
         )
     return out
 
 
-def live_quotes(symbols: list[str]) -> list[dict]:
-    key = tuple(sorted({to_yf_symbol(s) for s in symbols}))
-    return cached(("quotes", key), 8, lambda: _quotes(key))
-
-
-def index_quotes() -> list[dict]:
-    order = list(INDICES)
-    quotes = {q["symbol"]: q for q in live_quotes(order)}
-    return [quotes[s] for s in order if s in quotes]
-
-
-def _movers() -> list[dict]:
+def _yf_movers() -> list[dict]:
     symbols = [f"{t}.NS" for t in STOCK_NAMES]
     daily = _download(symbols, "10d", "1d")
     out = []
@@ -184,29 +357,11 @@ def _movers() -> list[dict]:
             continue
         last, prev = float(days.iloc[-1]), float(days.iloc[-2])
         week_ago = float(days.iloc[-6]) if len(days) >= 6 else float(days.iloc[0])
-        ticker = symbol.removesuffix(".NS")
-        out.append(
-            {
-                "symbol": symbol,
-                "ticker": ticker,
-                "name": STOCK_NAMES[ticker],
-                "sector": TICKER_TO_SECTOR[ticker],
-                "last": round(last, 2),
-                "change": round(last - prev, 2),
-                "change_pct": round((last / prev - 1) * 100, 2),
-                "change_5d_pct": round((last / week_ago - 1) * 100, 2),
-            }
-        )
+        out.append(_mover(symbol, last, prev, week_ago, "yahoo"))
     return out
 
 
-def stock_movers() -> list[dict]:
-    """Day change for every universe stock (daily bars include today's live
-    partial bar during market hours)."""
-    return cached("movers", 20, _movers)
-
-
-def _chart(symbol: str, range_: str) -> list[dict]:
+def _yf_chart(symbol: str, range_: str) -> list[dict]:
     period, interval = RANGES[range_]
     hist = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=False)
     hist = hist.dropna(subset=["Close"])
@@ -223,12 +378,16 @@ def _chart(symbol: str, range_: str) -> list[dict]:
     ]
 
 
-def chart(symbol: str, range_: str) -> list[dict]:
-    if range_ not in RANGES:
-        raise ValueError(f"unknown range {range_!r}")
-    yf_symbol = to_yf_symbol(symbol)
-    ttl = 10 if range_ == "1D" else 60 if range_ in ("1W", "1M") else 1800
-    return cached(("chart", yf_symbol, range_), ttl, lambda: _chart(yf_symbol, range_))
+def _yf_session(symbol: str) -> dict:
+    bars = yf.Ticker(symbol).history(period="1d", interval="1m", auto_adjust=False).dropna(subset=["Close"])
+    if bars.empty:
+        return {}
+    return {
+        "open": round(float(bars["Open"].iloc[0]), 2),
+        "high": round(float(bars["High"].max()), 2),
+        "low": round(float(bars["Low"].min()), 2),
+        "volume": int(bars["Volume"].sum()),
+    }
 
 
 def _profile(symbol: str) -> dict:
@@ -246,16 +405,158 @@ def _profile(symbol: str) -> dict:
     }
 
 
-def _session(symbol: str) -> dict:
-    bars = yf.Ticker(symbol).history(period="1d", interval="1m", auto_adjust=False).dropna(subset=["Close"])
-    if bars.empty:
-        return {}
+# ── Public API ───────────────────────────────────────────────────────────────
+
+
+def live_quotes(symbols: list[str]) -> list[dict]:
+    key = tuple(sorted({to_yf_symbol(s) for s in symbols}))
+    return cached(
+        ("quotes", key), 4, lambda: _with_fallback(lambda: _fs_quotes(key), lambda: _yf_quotes(key), "quotes")
+    )
+
+
+def index_quotes() -> list[dict]:
+    order = list(INDICES)
+    quotes = {q["symbol"]: q for q in live_quotes(order)}
+    return [quotes[s] for s in order if s in quotes]
+
+
+def _mover(symbol: str, last: float, prev: float, week_ago: float, source: str) -> dict:
+    ticker = symbol.removesuffix(".NS")
     return {
-        "open": round(float(bars["Open"].iloc[0]), 2),
-        "high": round(float(bars["High"].max()), 2),
-        "low": round(float(bars["Low"].min()), 2),
-        "volume": int(bars["Volume"].sum()),
+        "symbol": symbol,
+        "ticker": ticker,
+        "name": STOCK_NAMES[ticker],
+        "sector": TICKER_TO_SECTOR[ticker],
+        "last": round(last, 2),
+        "change": round(last - prev, 2),
+        "change_pct": round((last / prev - 1) * 100, 2) if prev else 0.0,
+        "change_5d_pct": round((last / week_ago - 1) * 100, 2) if week_ago else 0.0,
+        "source": source,
     }
+
+
+def _week_ago_close(pair: tuple[str, str], session: date) -> float | None:
+    """Close five sessions before `session` (completed daily bars only)."""
+    closes = [b["c"] for b in _daily_bars(pair, 20) if _bar_date(b) < session]
+    return closes[-5] if len(closes) >= 5 else (closes[0] if closes else None)
+
+
+def _fs_movers() -> list[dict]:
+    symbols = [f"{t}.NS" for t in STOCK_NAMES]
+    pairs = {s: _fs_pair(s) for s in symbols}
+    rows = _fs_quote_rows(tuple(pairs.values()))
+    if not rows:
+        raise fs.FirstockError("no quotes returned")
+
+    def one(symbol: str) -> dict | None:
+        row = rows.get(pairs[symbol])
+        if not row:
+            return None
+        last, prev = _num(row.get("lastTradedPrice")), _num(row.get("dayClosePrice"))
+        if not last or not prev:
+            return None
+        traded = int(_num(row.get("lastTradeTime")) or 0)
+        session = datetime.fromtimestamp(traded, IST).date() if traded else datetime.now(IST).date()
+        week_ago = _week_ago_close(pairs[symbol], session) or prev
+        return _mover(symbol, last, prev, week_ago, "firstock")
+
+    # Daily history is cached for an hour, so only the first call pays for
+    # the 50 history requests (warm() runs it at startup).
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        return [m for m in pool.map(one, symbols) if m]
+
+
+def stock_movers() -> list[dict]:
+    """Day and 5-session change for every universe stock."""
+    return cached("movers", 10, lambda: _with_fallback(_fs_movers, _yf_movers, "movers"))
+
+
+# Range -> how to build it from Firstock: (interval, calendar days back,
+# sessions to keep or None for all, weekly resample).
+FS_RANGES: dict[str, tuple[str, int, int | None, bool]] = {
+    "1W": ("5mi", 10, 5, False),
+    "1M": ("30mi", 31, None, False),
+    "6M": ("1d", 183, None, False),
+    "1Y": ("1d", 366, None, False),
+    "5Y": ("1d", 5 * 366, None, True),
+}
+
+
+def _weekly(bars: list[dict]) -> list[dict]:
+    weeks: dict[tuple[int, int], list[dict]] = {}
+    for b in bars:
+        weeks.setdefault(_bar_date(b).isocalendar()[:2], []).append(b)
+    return [
+        {
+            "t": w[0]["t"],
+            "o": w[0]["o"],
+            "h": max(b["h"] for b in w),
+            "l": min(b["l"] for b in w),
+            "c": w[-1]["c"],
+            "v": sum(b["v"] for b in w),
+        }
+        for w in weeks.values()
+    ]
+
+
+def _fs_chart(yf_symbol: str, range_: str) -> list[dict]:
+    pair = _fs_pair(yf_symbol)
+    if not pair:
+        return _yf_chart(yf_symbol, range_)
+    session = _session_bars(pair)
+    if range_ == "1D":
+        if not session:
+            raise fs.FirstockError("no intraday bars")
+        return session
+    interval, days, keep, weekly = FS_RANGES[range_]
+    if interval == "1d":
+        bars = _daily_bars(pair, days)
+        # Today's daily bar only appears after the close; build it from the
+        # live session so the chart ends at the current price.
+        if session and (not bars or _bar_date(session[-1]) > _bar_date(bars[-1])):
+            day = _bar_date(session[-1])
+            bars = bars + [
+                {
+                    "t": _epoch_ist(day),
+                    "o": session[0]["o"],
+                    "h": max(b["h"] for b in session),
+                    "l": min(b["l"] for b in session),
+                    "c": session[-1]["c"],
+                    "v": sum(b["v"] for b in session),
+                }
+            ]
+    else:
+        end = datetime.now(IST).replace(tzinfo=None)
+        bars = _bars(fs.time_series(*pair, end - timedelta(days=days), end, interval))
+    if keep:
+        sessions = sorted({_bar_date(b) for b in bars})[-keep:]
+        bars = [b for b in bars if _bar_date(b) >= sessions[0]] if sessions else bars
+    if not bars:
+        raise fs.FirstockError("no bars")
+    return _weekly(bars) if weekly else bars
+
+
+def chart(symbol: str, range_: str) -> list[dict]:
+    if range_ not in RANGES:
+        raise ValueError(f"unknown range {range_!r}")
+    yf_symbol = to_yf_symbol(symbol)
+    ttl = 10 if range_ == "1D" else 60 if range_ in ("1W", "1M") else 300
+    return cached(
+        ("chart", yf_symbol, range_),
+        ttl,
+        lambda: _with_fallback(lambda: _fs_chart(yf_symbol, range_), lambda: _yf_chart(yf_symbol, range_), "chart"),
+    )
+
+
+def _fs_52w(yf_symbol: str, quote: dict) -> dict:
+    pair = _fs_pair(yf_symbol)
+    if not pair or quote.get("source") != "firstock":
+        return {}
+    bars = _daily_bars(pair, 366)
+    highs = [b["h"] for b in bars] + [quote["high"] or quote["last"]]
+    lows = [b["l"] for b in bars] + [quote["low"] or quote["last"]]
+    return {"week52_high": round(max(highs), 2), "week52_low": round(min(lows), 2)}
 
 
 def instrument(symbol: str) -> dict:
@@ -265,13 +566,25 @@ def instrument(symbol: str) -> dict:
     if not quotes:
         raise LookupError(f"no market data for {symbol}")
     quote = quotes[0]
-    profile = cached(("profile", yf_symbol), 1800, lambda: _profile(yf_symbol))
-    session = cached(("session", yf_symbol), 15, lambda: _session(yf_symbol))
+    if quote.get("source") == "firstock":
+        session: dict = {}
+        try:
+            week52 = _fs_52w(yf_symbol, quote)
+        except Exception:  # noqa: BLE001 - the Yahoo profile still has a 52-week range
+            week52 = {}
+    else:
+        session = cached(("session", yf_symbol), 15, lambda: _yf_session(yf_symbol))
+        week52 = {}
+    try:
+        profile = cached(("profile", yf_symbol), 1800, lambda: _profile(yf_symbol))
+    except Exception:  # noqa: BLE001 - profile is optional context
+        profile = {}
     ticker = yf_symbol.removesuffix(".NS")
     return {
+        **profile,
         **quote,
         **session,
-        **profile,
+        **week52,
         "kind": "index" if yf_symbol in INDICES else "stock",
         "ticker": ticker,
         "exchange": "NSE" if yf_symbol.endswith(".NS") or yf_symbol in ("^NSEI", "^NSEBANK", "^INDIAVIX") else (
@@ -291,3 +604,12 @@ def universe() -> list[dict]:
         for t, n in STOCK_NAMES.items()
     ]
     return indices + stocks
+
+
+def warm() -> None:
+    """Prime the caches at startup so the first page load is instant."""
+    for fn in (index_quotes, stock_movers):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            log.warning("market cache warm-up: %s failed: %s", fn.__name__, e)

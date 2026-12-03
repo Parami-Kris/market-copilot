@@ -7,12 +7,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import router
 from app.config import get_settings
 from app.ml.inference import refresh_features_table
+from app.services import quotes
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Warm the risk model's price data in the background so the first risk
     # question doesn't wait on ~50 downloads.
     threading.Thread(target=refresh_features_table, daemon=True).start()
+    # First movers load pulls 50 daily histories from Firstock (~15 s); do it now.
+    threading.Thread(target=quotes.warm, daemon=True).start()
     yield
 
 

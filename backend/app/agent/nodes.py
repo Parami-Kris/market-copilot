@@ -9,7 +9,7 @@
   escalates to web_search (see graph.py) when retrieval confidence is low
 - web_search -> SerpApi fallback + grounded LLM answer, only reached via that escalation
 - risk_model -> trained risk-scoring model + LLM narration
-- market_data -> live index/stock quote (Yahoo, same feed as the app screens),
+- market_data -> live index/stock quote (Firstock, same feed as the app screens),
   plus news snippets when the user asks why it moved, + LLM narration
 - research -> yfinance fundamentals/earnings lookup, explained in plain English
 - document -> chart screenshot / filing PDF read directly by the vision model
@@ -186,7 +186,7 @@ def market_data(state: AgentState) -> AgentState:
     if not raw_ticker:
         return {**state, "market_data": {"error": "Which stock or index? I couldn't tell which one you meant."}}
 
-    # Same Yahoo feed the app's charts and ticker use, so the spoken numbers
+    # Same feed (Firstock, Yahoo fallback) the app's charts use, so the spoken numbers
     # match the screen. Bare non-universe tickers get an NSE try first.
     candidates = [to_yf_symbol(raw_ticker)]
     if "." not in raw_ticker and not candidates[0].startswith("^") and state.get("exchange") != "US":

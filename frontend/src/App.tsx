@@ -44,7 +44,7 @@ export default function App() {
           <Logo size={18} /> Market Copilot – AI Investing Research &amp; Risk Co-pilot
         </span>
         <span>
-          Educational information, not investment advice · Market data from Yahoo Finance, about a minute behind NSE
+          Educational information, not investment advice · Live NSE/BSE data via Firstock
         </span>
       </footer>
     </div>
