@@ -19,7 +19,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Market Copilot", lifespan=lifespan)
+app = FastAPI(title="MyMarketBuddy", lifespan=lifespan)
 
 # Vite's default dev port plus any deployed origins from CORS_ORIGINS.
 # Explicit allowlist (not "*").

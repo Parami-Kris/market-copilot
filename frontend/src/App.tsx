@@ -15,7 +15,7 @@ export default function App() {
           <NavLink to="/" className="brand" end>
             <Logo />
             <span className="brand__name">
-              Market <span>Copilot</span>
+              MyMarket<span>Buddy</span>
             </span>
           </NavLink>
           <SearchBox />
@@ -41,7 +41,7 @@ export default function App() {
       </main>
       <footer className="app-footer">
         <span className="app-footer__name">
-          <Logo size={18} /> Market Copilot – AI Investing Research &amp; Risk Co-pilot
+          <Logo size={18} /> MyMarketBuddy – AI Investing Research &amp; Risk Co-pilot
         </span>
         <span>
           Educational information, not investment advice · Live NSE/BSE data via Firstock

@@ -168,7 +168,7 @@ export default function FundamentalsCard({ data, onAsk, inPage = false }: Props)
           <span className={`consensus consensus--${CONSENSUS_TONE[consensus] ?? "neutral"}`}>
             {consensus.replace(/_/g, " ")}
           </span>
-          · not a recommendation from Market Copilot
+          · not a recommendation from MyMarketBuddy
         </footer>
       )}
     </section>
