@@ -156,3 +156,86 @@ export const HeadsetIcon = (p: IconProps) => (
     <path d="M18 17v1a3 3 0 0 1-3 3h-3" />
   </Icon>
 );
+
+// ── Chart toolbar ────────────────────────────────────────────────────────────
+
+export const CandlesIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 3v4M7 15v6M17 3v6M17 17v4" />
+    <rect x="5" y="7" width="4" height="8" rx="1" />
+    <rect x="15" y="9" width="4" height="8" rx="1" />
+  </Icon>
+);
+
+export const AreaChartIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 17l5-6 4 3 4-6 5 5" />
+    <path d="M3 21h18" />
+  </Icon>
+);
+
+export const FunctionIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M14 4h-1.5A2.5 2.5 0 0 0 10 6.5V18a2 2 0 0 1-2 2H7M7 10h7M14 12l6 6M20 12l-6 6" />
+  </Icon>
+);
+
+export const CursorIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 3v18M3 12h18" />
+  </Icon>
+);
+
+export const HLineIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 12h18" />
+    <circle cx="12" cy="12" r="2" />
+  </Icon>
+);
+
+export const TrendLineIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5 19L19 5" />
+    <circle cx="5" cy="19" r="2" />
+    <circle cx="19" cy="5" r="2" />
+  </Icon>
+);
+
+export const RulerIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 17L17 3l4 4L7 21z" />
+    <path d="M7 13l2 2M10 10l2 2M13 7l2 2" />
+  </Icon>
+);
+
+export const UndoIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9 14L4 9l5-5" />
+    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </Icon>
+);
+
+export const TrashIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14" />
+  </Icon>
+);
+
+export const CameraIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+    <circle cx="12" cy="13" r="3.5" />
+  </Icon>
+);
+
+export const ExpandIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+  </Icon>
+);
+
+export const ShrinkIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+  </Icon>
+);
