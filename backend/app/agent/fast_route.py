@@ -35,7 +35,7 @@ _ALIASES: dict[str, tuple[str, list[str]]] = {
     "TMPV": ("Tata Motors", ["tata motors", "tata motors passenger vehicles"]),
     "M&M": ("Mahindra & Mahindra", ["mahindra", "mahindra and mahindra", "m and m"]),
     "BAJAJ-AUTO": ("Bajaj Auto", ["bajaj auto"]),
-    "EICHERMOT": ("Eicher Motors", ["eicher", "eicher motors"]),
+    "EICHERMOT": ("Eicher Motors", ["eicher", "eicher motors", "iker motors", "icher motors", "aisha motors"]),
     "HEROMOTOCO": ("Hero MotoCorp", ["hero motocorp", "hero moto corp"]),
     "HINDUNILVR": ("Hindustan Unilever", ["hindustan unilever", "hul"]),
     "ITC": ("ITC", []),
@@ -49,7 +49,7 @@ _ALIASES: dict[str, tuple[str, list[str]]] = {
     "APOLLOHOSP": ("Apollo Hospitals", ["apollo hospitals", "apollo hospital"]),
     "TATASTEEL": ("Tata Steel", ["tata steel"]),
     "JSWSTEEL": ("JSW Steel", ["jsw steel", "jsw"]),
-    "HINDALCO": ("Hindalco", ["hindalco"]),
+    "HINDALCO": ("Hindalco", ["hindalco", "hindulco", "hindalko"]),
     "ULTRACEMCO": ("UltraTech Cement", ["ultratech", "ultratech cement", "ultra tech"]),
     "GRASIM": ("Grasim", ["grasim"]),
     "LT": ("Larsen & Toubro", ["larsen", "larsen and toubro", "l and t", "l&t"]),
@@ -115,7 +115,7 @@ _INDEX_ALIASES: dict[str, tuple[str, list[str]]] = {
     "^NSEI": ("NIFTY 50", ["nifty", "nifty 50", "nifty fifty"]),
     "^BSESN": ("SENSEX", ["sensex"]),
     "^NSEBANK": ("BANK NIFTY", ["bank nifty", "banknifty", "nifty bank"]),
-    "^INDIAVIX": ("INDIA VIX", ["india vix", "vix"]),
+    "^INDIAVIX": ("INDIA VIX", ["india vix", "vix", "india vicks", "vicks"]),
 }
 _LIVE = re.compile(r"\b(today|now|doing|level|moving|why|falling|rising|up|down|price|trading|at|move|moved)\b")
 

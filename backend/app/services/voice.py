@@ -16,11 +16,16 @@ from app.config import get_settings
 GROQ_STT_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 ELEVENLABS_TTS_URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
 
+# Whisper follows a prompt written like speech better than a word list.
+# Benchmarked on 12 spoken market questions (ElevenLabs voice): turbo with this
+# prompt got 11/12 exact vs 10/12 with the old word list; large-v3 did worse.
 _STT_VOCAB_PROMPT = (
-    "Stock market question. Nifty, Sensex, NSE, BSE, SEBI, SIP, mutual fund, NAV, "
-    "P/E ratio, EPS, Reliance, TCS, Infosys, HDFC Bank, ICICI Bank, Bajaj Finance, "
-    "Bajaj Finserv, Kotak, Axis Bank, Tata Motors, Tata Steel, Maruti, Wipro, "
-    "HCL Tech, Larsen, ITC, Hindustan Unilever, Adani, Sun Pharma, Asian Paints."
+    "I invested in NSE and BSE shares. How is the Nifty 50, Sensex, Bank Nifty and India VIX doing today? "
+    "Is HDFC Bank, ICICI Bank, SBI, Kotak or Axis Bank risky? What about Reliance, TCS, Infosys, Wipro, HCL Tech, "
+    "Tech Mahindra, Coforge, Bajaj Finance, Bajaj Finserv, Bajaj Auto, Eicher Motors, Hero MotoCorp, Maruti, "
+    "Mahindra, Tata Motors, Tata Steel, JSW Steel, Hindalco, UltraTech Cement, Grasim, Larsen, ITC, Nestle, "
+    "Britannia, Hindustan Unilever, Sun Pharma, Cipla, Dr Reddy's, Divi's Labs, Apollo Hospitals, Asian Paints, "
+    "Titan, Adani Ports, NTPC, Power Grid, ONGC, Coal India, Bharti Airtel. P/E ratio, EPS, SIP, NAV, SEBI."
 )
 
 # Whisper tends to emit these on silence or a mic click.
