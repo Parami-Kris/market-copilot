@@ -80,9 +80,10 @@ def _relogin() -> None:
 def _call(fn, **kwargs) -> dict:
     userId = get_settings().firstock_user_id
     result = fn(userId=userId, **kwargs)
-    if _is_auth_error(result):
-        # session token expired or this is the first call this process — log
-        # in once and retry rather than surfacing an auth error to the user.
+    # Auth error = expired session. None = the SDK raised and swallowed it,
+    # which is what happens on a fresh server with no saved session file yet.
+    # Either way, log in once and retry.
+    if result is None or _is_auth_error(result):
         _relogin()
         result = fn(userId=userId, **kwargs)
     # The SDK prints exceptions and returns None instead of raising.
